@@ -116,6 +116,9 @@ public class PanoramaViewer extends JComponent {
 
     public boolean hasPanorama() { return pano != null; }
 
+    /** Текущее изображение панорамы (для VR-режима). */
+    public BufferedImage getPanoramaImage() { return pano; }
+
     // =====================================================================
     // Камера
     // =====================================================================

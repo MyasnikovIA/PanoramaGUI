@@ -181,7 +181,7 @@ public class PreviewDialog extends JDialog {
             protected void done() {
                 Object res;
                 try {
-                    res = get();
+                    res = super.get();
                 } catch (Exception ex) {
                     res = ex;
                 }

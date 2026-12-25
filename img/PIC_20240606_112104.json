@@ -1,30 +1,30 @@
 {
-  "pitchCam": -8.732824365674,
-  "yawCam": -13.500276437464,
   "hotSpots": [
     {
-      "id": 1768317932531,
+      "createdAt": "2026-01-13T15:25:32.531Z",
+      "panorama_url": "http://www.smwrap.ru:9092/Pano360Git/img/Tailand_2024/Phuket/PIC_20240606_112101.jpg",
       "name": "Без имени",
-      "type": "scene",
+      "targetPitch": 10.572349940707,
+      "id": 1768317932531,
       "text": "Точка перехода",
       "pitch": -31.211375386683,
-      "yaw": -161.465932537875,
-      "targetPitch": 10.572349940707,
+      "type": "scene",
       "targetYaw": -0.610993061982,
-      "panorama_url": "http://www.smwrap.ru:9092/Pano360Git/img/Tailand_2024/Phuket/PIC_20240606_112101.jpg",
-      "createdAt": "2026-01-13T15:25:32.531Z"
+      "yaw": -161.465932537875
     },
     {
-      "id": 1768317981955,
+      "createdAt": "2026-01-13T15:26:21.955Z",
+      "panorama_url": "http://www.smwrap.ru:9092/Pano360Git/img/Tailand_2024/Phuket/PIC_20240606_112111.jpg",
       "name": "Без имени",
-      "type": "scene",
+      "targetPitch": -0.556923498962,
+      "id": 1768317981955,
       "text": "Точка перехода",
       "pitch": -11.395424408736,
-      "yaw": -27.335582082456,
-      "targetPitch": -0.556923498962,
+      "type": "scene",
       "targetYaw": 26.109717877506,
-      "panorama_url": "http://www.smwrap.ru:9092/Pano360Git/img/Tailand_2024/Phuket/PIC_20240606_112111.jpg",
-      "createdAt": "2026-01-13T15:26:21.955Z"
+      "yaw": -27.335582082456
     }
-  ]
+  ],
+  "pitchCam": -8.993040795458505,
+  "yawCam": 384.656181167754
 }
