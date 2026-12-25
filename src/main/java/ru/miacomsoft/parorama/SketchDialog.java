@@ -140,6 +140,14 @@ public class SketchDialog extends JDialog {
                 return new String(in.readAllBytes(), StandardCharsets.UTF_8);
             }
         } catch (Exception ignored) {}
+        // Фолбэк: если ресурсы не попали в classpath, читаем из исходников
+        try {
+            java.nio.file.Path p = java.nio.file.Path.of(
+                    "src", "main", "resources", "MPU9250_Serial.ino");
+            if (java.nio.file.Files.exists(p)) {
+                return java.nio.file.Files.readString(p, StandardCharsets.UTF_8);
+            }
+        } catch (Exception ignored) {}
         return "// Не удалось загрузить ресурс MPU9250_Serial.ino";
     }
 }

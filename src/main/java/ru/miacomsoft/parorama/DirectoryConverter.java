@@ -51,8 +51,14 @@ public class DirectoryConverter {
         }
 
         List<Path> fileList = new ArrayList<>();
+        final Path srcAbs = sourceDir.toAbsolutePath().normalize();
+        final Path tgtAbs = targetDir.toAbsolutePath().normalize();
+        // Если результат лежит внутри исходного каталога — не обходим его повторно
+        final boolean targetInsideSource = !tgtAbs.equals(srcAbs) && tgtAbs.startsWith(srcAbs);
         try (Stream<Path> walk = Files.walk(sourceDir)) {
             walk.filter(Files::isRegularFile)
+                    .filter(p -> !targetInsideSource
+                            || !p.toAbsolutePath().normalize().startsWith(tgtAbs))
                     .filter(p -> p.toString().toLowerCase().matches(".*\\.(png|jpg|jpeg)$"))
                     .filter(p -> outputPrefix.isEmpty() || !p.getFileName().toString().startsWith(outputPrefix))
                     .forEach(fileList::add);

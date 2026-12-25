@@ -79,7 +79,7 @@ public class FileBrowserPanel extends JPanel {
     /** Перечитать текущий каталог (например, после склейки/удаления). */
     public void reloadCurrent() {
         if (fileList != null) fileList.clearSelection();
-        if (previewPanel != null) previewPanel.setImage(null);
+        if (previewPanel != null) previewPanel.clearImage();
         refreshFileList();
     }
 
@@ -91,7 +91,7 @@ public class FileBrowserPanel extends JPanel {
         if (ans != JOptionPane.YES_OPTION) return;
         try {
             Files.delete(file.toPath());
-            if (previewPanel != null) previewPanel.setImage(null);
+            if (previewPanel != null) previewPanel.clearImage();
             refreshFileList();
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this,
@@ -174,14 +174,14 @@ public class FileBrowserPanel extends JPanel {
             if (e.getValueIsAdjusting()) return;
             FileItem item = fileList.getSelectedValue();
             if (item == null) {
-                previewPanel.setImage(null);
+                previewPanel.clearImage();
                 return;
             }
             if (item.file.isFile()) {
                 previewPanel.setImage(item.file);
                 if (listener != null) listener.onFileSelected(item.file);
             } else {
-                previewPanel.setImage(null);
+                previewPanel.clearImage();
             }
         });
 
