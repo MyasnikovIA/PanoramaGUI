@@ -1,0 +1,18 @@
+{
+  "pitchCam": -9.112444578634,
+  "yawCam": -12.676134782753,
+  "hotSpots": [
+    {
+      "id": 1768317912427,
+      "name": "Без имени",
+      "type": "scene",
+      "text": "Точка перехода",
+      "pitch": -14.012570496798,
+      "yaw": 12.353045594614,
+      "targetPitch": 7.152067518155,
+      "targetYaw": -1.236447201614,
+      "panorama_url": "http://www.smwrap.ru:9092/Pano360Git/img/Tailand_2024/Phuket/PIC_20240606_112104.jpg",
+      "createdAt": "2026-01-13T15:25:12.427Z"
+    }
+  ]
+}
