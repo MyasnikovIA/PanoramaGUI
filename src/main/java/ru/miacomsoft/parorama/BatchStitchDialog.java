@@ -11,11 +11,14 @@ import java.util.List;
  * Модальное окно массового склеивания (перенос функционала MiSphereConverter).
  *
  * Исходный каталог по умолчанию — текущий каталог файлового навигатора.
+ * Новое: выбор модели камеры (FOV/FlipY), ручной FOV, Flip Y, число потоков,
+ * качество JPEG.
  */
 public class BatchStitchDialog extends JDialog {
 
     private final JTextField sourceField = new JTextField(30);
     private final JTextField targetField = new JTextField(30);
+
     private final JTextArea logArea = new JTextArea(15, 70);
 
     private final JButton convertButton = new JButton("Конвертировать в панораму");
@@ -23,6 +26,20 @@ public class BatchStitchDialog extends JDialog {
     private final JProgressBar progressBar = new JProgressBar(0, 100);
     private final JCheckBox skipCheckBox =
             new JCheckBox("Пропускать проверку формата (ускоряет работу)");
+
+    // ── Новые контролы ──
+    private final JComboBox<CameraModel> modelCombo =
+            new JComboBox<>(CameraModel.values());
+    private final JSpinner fovSpinner =
+            new JSpinner(new SpinnerNumberModel(FisheyeConverter.DEFAULT_FOV, 10.0, 359.0, 0.5));
+    private final JCheckBox flipYCheck =
+            new JCheckBox("Flip Y (отразить по вертикали)");
+    private final JSpinner threadsSpinner =
+            new JSpinner(new SpinnerNumberModel(0, 0, 64, 1));
+    private final JSpinner qualitySpinner =
+            new JSpinner(new SpinnerNumberModel(95, 1, 100, 1));
+
+    private boolean updatingFromModel = false;
 
     private SwingWorker<Void, String> currentWorker;
     private DirectoryConverter activeConverter;
@@ -38,7 +55,8 @@ public class BatchStitchDialog extends JDialog {
         c.insets = new Insets(3, 3, 3, 3);
         c.fill = GridBagConstraints.HORIZONTAL;
 
-        c.gridx = 0; c.gridy = 0; c.weightx = 0;
+        // Пути
+        c.gridx = 0; c.gridy = 0; c.weightx = 0; c.gridwidth = 1;
         top.add(new JLabel("Исходный каталог:"), c);
         c.gridx = 1; c.weightx = 1;
         top.add(sourceField, c);
@@ -56,14 +74,45 @@ public class BatchStitchDialog extends JDialog {
         tgtBtn.addActionListener(e -> chooseFolder(targetField));
         top.add(tgtBtn, c);
 
-        c.gridx = 0; c.gridy = 2; c.gridwidth = 3; c.weightx = 1;
+        // Модель камеры
+        c.gridx = 0; c.gridy = 2; c.weightx = 0; c.gridwidth = 1;
+        top.add(new JLabel("Модель камеры:"), c);
+        c.gridx = 1; c.weightx = 1; c.gridwidth = 2;
+        top.add(modelCombo, c);
+
+        // FOV + FlipY + Threads + Quality
+        c.gridx = 0; c.gridy = 3; c.weightx = 0; c.gridwidth = 1;
+        top.add(new JLabel("FOV одного объектива:"), c);
+        c.gridx = 1; c.weightx = 1; c.gridwidth = 2;
+        JPanel settingsRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        settingsRow.add(fovSpinner);
+        settingsRow.add(new JLabel("°"));
+        settingsRow.add(flipYCheck);
+        settingsRow.add(new JLabel("   Потоков:"));
+        settingsRow.add(threadsSpinner);
+        settingsRow.add(new JLabel("   Качество JPEG:"));
+        settingsRow.add(qualitySpinner);
+        top.add(settingsRow, c);
+
+        // Подсказка
+        c.gridx = 0; c.gridy = 4; c.weightx = 1; c.gridwidth = 3;
+        JLabel hint = new JLabel(
+                "<html><i>Выбор модели подставляет FOV и Flip Y. " +
+                        "При ручном изменении FOV модель переключается в CUSTOM. " +
+                        "Потоков = 0 → авто (кол-во ядер).</i></html>");
+        hint.setForeground(new Color(0x808080));
+        top.add(hint, c);
+
+        // Кнопки
+        c.gridx = 0; c.gridy = 5; c.gridwidth = 3; c.weightx = 1;
         JPanel controlPanel = new JPanel(new FlowLayout(FlowLayout.CENTER, 15, 0));
         controlPanel.add(convertButton);
         controlPanel.add(stopButton);
         controlPanel.add(skipCheckBox);
         top.add(controlPanel, c);
 
-        c.gridx = 0; c.gridy = 3; c.gridwidth = 3; c.weightx = 1;
+        // Прогресс-бар
+        c.gridx = 0; c.gridy = 6; c.gridwidth = 3; c.weightx = 1;
         c.insets = new Insets(10, 3, 3, 3);
         progressBar.setStringPainted(true);
         progressBar.setValue(0);
@@ -85,7 +134,39 @@ public class BatchStitchDialog extends JDialog {
             targetField.setText(new File(initialSourceDir, "panoramas").getAbsolutePath());
         }
 
-        setSize(850, 640);
+        // Реакция на выбор модели — подставляет FOV и Flip Y.
+        modelCombo.addActionListener(e -> {
+            if (updatingFromModel) return;
+            CameraModel m = (CameraModel) modelCombo.getSelectedItem();
+            if (m != null && m != CameraModel.CUSTOM) {
+                updatingFromModel = true;
+                try {
+                    fovSpinner.setValue(m.defaultFov);
+                    flipYCheck.setSelected(m.flipY);
+                } finally {
+                    updatingFromModel = false;
+                }
+            }
+        });
+
+        // Ручное изменение FOV — модель в CUSTOM.
+        fovSpinner.addChangeListener(e -> {
+            if (updatingFromModel) return;
+            CameraModel m = (CameraModel) modelCombo.getSelectedItem();
+            if (m != null && m != CameraModel.CUSTOM) {
+                double cur = ((Number) fovSpinner.getValue()).doubleValue();
+                if (Math.abs(cur - m.defaultFov) > 0.01) {
+                    updatingFromModel = true;
+                    try {
+                        modelCombo.setSelectedItem(CameraModel.CUSTOM);
+                    } finally {
+                        updatingFromModel = false;
+                    }
+                }
+            }
+        });
+
+        setSize(980, 760);
         setLocationRelativeTo(owner);
     }
 
@@ -116,18 +197,21 @@ public class BatchStitchDialog extends JDialog {
             return;
         }
 
+        final Path sourcePath = Path.of(src);
+        final Path targetPath = Path.of(tgt);
+        final boolean checkFiles = !skipCheckBox.isSelected();
+        final double fov = ((Number) fovSpinner.getValue()).doubleValue();
+        final boolean flipY = flipYCheck.isSelected();
+        final int threads = ((Number) threadsSpinner.getValue()).intValue();
+        final int quality = ((Number) qualitySpinner.getValue()).intValue();
+
         convertButton.setEnabled(false);
         stopButton.setEnabled(true);
         logArea.setText("");
         progressBar.setValue(0);
         progressBar.setString("0%");
 
-        final Path sourcePath = Path.of(src);
-        final Path targetPath = Path.of(tgt);
-        final boolean checkFiles = !skipCheckBox.isSelected();
-
-        // Если исходники и результат в одном каталоге — используем префикс,
-        // чтобы не затереть исходные фотографии.
+        // Если исходники и результат в одном каталоге — префикс, чтобы не затереть исходники.
         final boolean sameDir = sourcePath.toAbsolutePath().normalize()
                 .equals(targetPath.toAbsolutePath().normalize());
         final String prefix = sameDir ? "pano_" : "";
@@ -135,17 +219,30 @@ public class BatchStitchDialog extends JDialog {
         currentWorker = new SwingWorker<>() {
             @Override
             protected Void doInBackground() {
-                activeConverter = new DirectoryConverter(
-                        new FisheyeConverter(),
-                        this::publish,
-                        this::setProgress,
-                        checkFiles,
-                        prefix
-                );
+                FisheyeConverter fc = new FisheyeConverter();
                 try {
+                    fc.setFov(fov);
+                    fc.setFlipY(flipY);
+                    fc.setQuality(quality);
+
+                    publish(DirectoryConverter.ts() + " Настройки: FOV=" + fov
+                            + "°, FlipY=" + flipY
+                            + ", Threads=" + (threads > 0 ? threads : "auto")
+                            + ", JPEG quality=" + quality);
+
+                    activeConverter = new DirectoryConverter(
+                            fc,
+                            this::publish,
+                            this::setProgress,
+                            checkFiles,
+                            prefix,
+                            threads
+                    );
                     activeConverter.convert(sourcePath, targetPath);
                 } catch (Exception ex) {
                     publish("КРИТИЧЕСКАЯ ОШИБКА: " + ex.getMessage());
+                } finally {
+                    try { fc.close(); } catch (Exception ignored) {}
                 }
                 return null;
             }

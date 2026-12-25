@@ -18,11 +18,16 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * Склейка двух кадров «рыбий глаз» (двухобъективная 360-камера) в одну
- * эквирект-панораму. Перенесено из проекта MiSphereConverter.
+ * Склейка двух кадров «рыбий глаз» (dual-fisheye) в эквирект-панораму.
+ * Перенесено и объединено с новой версией MiSphereConverter.
  *
- * Дополнительно: параметры FOV и ширина зоны смешивания вынесены в поля,
- * чтобы диалог предпросмотра мог менять их «на лету».
+ * Настройки (instance-level, задаются ДО конвертации):
+ *   • setFov(double)      — угол обзора объектива (10..359°), по умолчанию 195°.
+ *   • setFlipY(boolean)   — отразить результат по вертикали.
+ *   • setQuality(int)     — качество JPEG (1..100).
+ *   • setBlendWidth(double) — ширина зоны смешивания (доп. параметр PanoramaGUI).
+ *
+ * Один проход: convertIfNeeded() декодирует Mat один раз.
  */
 public class FisheyeConverter implements FileConverter {
 
@@ -30,28 +35,115 @@ public class FisheyeConverter implements FileConverter {
         OpenCV.loadLocally();
     }
 
-    private double fovDegrees = 195.0;
-    private double blendWidth = 0.2;
-    private int jpegQuality = 95;
+    /** FOV по умолчанию (градусы). */
+    public static final double DEFAULT_FOV = 195.0;
 
-    // --- КЭШ КАРТ ИСКАЖЕНИЙ ---
+    private static final double MIN_FOV = 10.0;
+    private static final double MAX_FOV = 359.0;
+
+    private static final int MIN_QUALITY = 1;
+    private static final int MAX_QUALITY = 100;
+    private static final int DEFAULT_QUALITY = 95;
+
+    private double fovDegrees = DEFAULT_FOV;
+    private volatile boolean flipY = false;
+    private volatile int jpegQuality = DEFAULT_QUALITY;
+    private volatile double blendWidth = 0.2;
+
+    // ── Кэш карт искажений ──
     private int lastW = -1;
     private int lastH = -1;
-    private double lastFov = -1;
-    private double lastBlend = -1;
     private Mat map_x_L, map_y_L, map_x_R, map_y_R;
     private Mat mask3, invMask3;
 
-    public void setFovDegrees(double fovDegrees) { this.fovDegrees = fovDegrees; }
-    public void setBlendWidth(double blendWidth) { this.blendWidth = blendWidth; }
-    public void setJpegQuality(int jpegQuality) { this.jpegQuality = jpegQuality; }
+    // ══════════════════════════════════════════════════════════════
+    //  Конструкторы
+    // ══════════════════════════════════════════════════════════════
 
+    public FisheyeConverter() { }
+
+    public FisheyeConverter(double fovDegrees, boolean flipY) {
+        setFov(fovDegrees);
+        this.flipY = flipY;
+    }
+
+    public FisheyeConverter(double fovDegrees, boolean flipY, int quality) {
+        setFov(fovDegrees);
+        this.flipY = flipY;
+        setQuality(quality);
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    //  Настройки
+    // ══════════════════════════════════════════════════════════════
+
+    @Override
+    public void setFov(double fovDegrees) {
+        if (!Double.isFinite(fovDegrees)) return;
+        if (fovDegrees < MIN_FOV) fovDegrees = MIN_FOV;
+        if (fovDegrees > MAX_FOV) fovDegrees = MAX_FOV;
+        synchronized (this) {
+            if (Math.abs(fovDegrees - this.fovDegrees) < 0.01) return;
+            this.fovDegrees = fovDegrees;
+            invalidateMapsLocked();
+        }
+    }
+
+    /** Алиас для совместимости. */
+    public void setFovDegrees(double fovDegrees) { setFov(fovDegrees); }
+
+    public double getFov() { return fovDegrees; }
     public double getFovDegrees() { return fovDegrees; }
+
+    @Override
+    public void setFlipY(boolean flipY) { this.flipY = flipY; }
+
+    public boolean isFlipY() { return flipY; }
+
+    public void setQuality(int quality) {
+        if (quality < MIN_QUALITY) quality = MIN_QUALITY;
+        if (quality > MAX_QUALITY) quality = MAX_QUALITY;
+        this.jpegQuality = quality;
+    }
+
+    public int getQuality() { return jpegQuality; }
+
+    public void setBlendWidth(double blendWidth) {
+        if (!Double.isFinite(blendWidth) || blendWidth <= 0) return;
+        synchronized (this) {
+            if (Math.abs(blendWidth - this.blendWidth) < 1e-9) return;
+            this.blendWidth = blendWidth;
+            invalidateMapsLocked();
+        }
+    }
+
     public double getBlendWidth() { return blendWidth; }
 
-    // ==========================================
-    // FileConverter
-    // ==========================================
+    /** Освободить нативные Mat. */
+    public void close() {
+        synchronized (this) {
+            invalidateMapsLocked();
+        }
+    }
+
+    private void invalidateMapsLocked() {
+        if (map_x_L != null) {
+            try { map_x_L.release(); } catch (Exception ignored) {}
+            try { map_y_L.release(); } catch (Exception ignored) {}
+            try { map_x_R.release(); } catch (Exception ignored) {}
+            try { map_y_R.release(); } catch (Exception ignored) {}
+            try { if (mask3 != null) mask3.release(); } catch (Exception ignored) {}
+            try { if (invMask3 != null) invMask3.release(); } catch (Exception ignored) {}
+            map_x_L = null; map_y_L = null; map_x_R = null; map_y_R = null;
+            mask3 = null; invMask3 = null;
+        }
+        lastW = -1;
+        lastH = -1;
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    //  FileConverter
+    // ══════════════════════════════════════════════════════════════
 
     @Override
     public boolean isConvertible(Path source) throws IOException {
@@ -66,34 +158,52 @@ public class FisheyeConverter implements FileConverter {
     public void convert(Path source, Path target) throws IOException {
         Mat src = Imgcodecs.imread(source.toString());
         if (src.empty()) throw new IOException("Не удалось прочитать: " + source);
-
         Mat dst = processImage(src);
+        try {
+            writeJpeg(dst, target);
+        } finally {
+            dst.release();
+            src.release();
+        }
+    }
 
+    @Override
+    public boolean convertIfNeeded(Path source, Path target) throws IOException {
+        Mat src = Imgcodecs.imread(source.toString());
+        if (src.empty()) return false;
+
+        try {
+            if (!isConvertibleMat(src)) return false;
+
+            Mat dst = processImage(src);
+            try {
+                writeJpeg(dst, target);
+            } finally {
+                dst.release();
+            }
+            return true;
+        } finally {
+            src.release();
+        }
+    }
+
+    private void writeJpeg(Mat dst, Path target) throws IOException {
         if (target.getParent() != null) {
             Files.createDirectories(target.getParent());
         }
-
         String outPath = target.toString();
         if (!outPath.toLowerCase().endsWith(".jpg") && !outPath.toLowerCase().endsWith(".jpeg")) {
             int dotIndex = outPath.lastIndexOf('.');
             outPath = (dotIndex > 0 ? outPath.substring(0, dotIndex) : outPath) + ".jpg";
         }
-
         MatOfInt params = new MatOfInt(Imgcodecs.IMWRITE_JPEG_QUALITY, jpegQuality);
         Imgcodecs.imwrite(outPath, dst, params);
-
-        src.release();
-        dst.release();
     }
 
-    // ==========================================
-    // Предпросмотр (уменьшенное изображение -> BufferedImage)
-    // ==========================================
+    // ══════════════════════════════════════════════════════════════
+    //  Предпросмотр (уменьшенное изображение -> BufferedImage)
+    // ══════════════════════════════════════════════════════════════
 
-    /**
-     * Склеивает исходный файл и возвращает результат как BufferedImage.
-     * Для предпросмотра исходник при необходимости уменьшается до maxWidth.
-     */
     public BufferedImage preview(File source, int maxWidth) throws IOException {
         Mat src = Imgcodecs.imread(source.getAbsolutePath());
         if (src.empty()) throw new IOException("Не удалось прочитать: " + source);
@@ -133,9 +243,9 @@ public class FisheyeConverter implements FileConverter {
         return img;
     }
 
-    // ==========================================
-    // Проверка формата
-    // ==========================================
+    // ══════════════════════════════════════════════════════════════
+    //  Проверка «это fisheye?»
+    // ══════════════════════════════════════════════════════════════
 
     private boolean isConvertibleMat(Mat src) {
         int W = src.cols();
@@ -168,24 +278,25 @@ public class FisheyeConverter implements FileConverter {
         return (mean.val[0] + mean.val[1] + mean.val[2]) / 3.0;
     }
 
-    // ==========================================
-    // Ядро
-    // ==========================================
+    // ══════════════════════════════════════════════════════════════
+    //  Карты искажений
+    // ══════════════════════════════════════════════════════════════
 
     private synchronized void generateMaps(int W_out, int H_out) {
-        if (W_out == lastW && H_out == lastH
-                && fovDegrees == lastFov && blendWidth == lastBlend) return;
+        if (W_out == lastW && H_out == lastH) return;
 
         if (map_x_L != null) {
             map_x_L.release(); map_y_L.release(); map_x_R.release(); map_y_R.release();
             mask3.release(); invMask3.release();
         }
 
+        final double fov_rad = Math.toRadians(fovDegrees);
+        final double blend = blendWidth;
+
         int halfW = W_out / 2;
         float R = Math.min(halfW, H_out) / 2.0f;
         float cx = halfW / 2.0f;
         float cy = H_out / 2.0f;
-        double FOV_rad = Math.toRadians(fovDegrees);
 
         map_x_L = new Mat(H_out, W_out, CvType.CV_32FC1);
         map_y_L = new Mat(H_out, W_out, CvType.CV_32FC1);
@@ -211,17 +322,17 @@ public class FisheyeConverter implements FileConverter {
 
                 double theta_L = Math.acos(Math.max(-1.0, Math.min(1.0, vz)));
                 double phi_L = Math.atan2(vx, vy);
-                double r_L = (R * theta_L) / (FOV_rad / 2.0);
+                double r_L = (R * theta_L) / (fov_rad / 2.0);
                 arrXL[idx] = (float) (cx + r_L * Math.sin(phi_L));
                 arrYL[idx] = (float) (cy + r_L * Math.cos(phi_L));
 
                 double theta_R = Math.acos(Math.max(-1.0, Math.min(1.0, -vz)));
                 double phi_R = Math.atan2(-vx, vy);
-                double r_R = (R * theta_R) / (FOV_rad / 2.0);
+                double r_R = (R * theta_R) / (fov_rad / 2.0);
                 arrXR[idx] = (float) (cx + r_R * Math.sin(phi_R));
                 arrYR[idx] = (float) (cy + r_R * Math.cos(phi_R));
 
-                double m = 0.5 + (vz / blendWidth);
+                double m = 0.5 + (vz / blend);
                 arrMask[idx] = (float) Math.max(0.0, Math.min(1.0, m));
                 idx++;
             }
@@ -239,8 +350,6 @@ public class FisheyeConverter implements FileConverter {
 
         lastW = W_out;
         lastH = H_out;
-        lastFov = fovDegrees;
-        lastBlend = blendWidth;
     }
 
     private Mat processImage(Mat src) {
@@ -275,6 +384,13 @@ public class FisheyeConverter implements FileConverter {
         leftImg.release(); rightImg.release();
         dst_L.release(); dst_R.release();
         blendL.release(); blendR.release();
+
+        if (flipY) {
+            Mat flipped = new Mat();
+            Core.flip(dst, flipped, 0);
+            dst.release();
+            dst = flipped;
+        }
 
         return dst;
     }

@@ -33,6 +33,10 @@ public class StitchDialog extends JDialog {
     private final JRadioButton newNameRadio;
     private final JTextField nameField;
     private final JButton saveBtn;
+    private final JComboBox<CameraModel> modelCombo;
+    private final JCheckBox flipYCheck;
+    private final JSpinner qualitySpinner;
+    private boolean updatingFromModel = false;
 
     private SwingWorker<BufferedImage, Void> previewWorker;
     private SwingWorker<File, Void> saveWorker;
@@ -47,15 +51,30 @@ public class StitchDialog extends JDialog {
         ((JComponent) getContentPane()).setBorder(new EmptyBorder(10, 10, 10, 10));
 
         // ---- Верх: параметры ----
-        JPanel params = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
-        params.add(new JLabel("Исходник: " + sourceFile.getName()));
-        params.add(Box.createHorizontalStrut(12));
-        params.add(new JLabel("FOV, °:"));
-        fovSpinner = new JSpinner(new SpinnerNumberModel(195.0, 120.0, 240.0, 1.0));
-        params.add(fovSpinner);
-        params.add(new JLabel("Смешивание:"));
+        JPanel params = new JPanel(new GridLayout(2, 1, 4, 0));
+
+        JPanel row1 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        row1.add(new JLabel("Исходник: " + sourceFile.getName()));
+        row1.add(Box.createHorizontalStrut(12));
+        row1.add(new JLabel("Модель:"));
+        modelCombo = new JComboBox<>(CameraModel.values());
+        row1.add(modelCombo);
+        row1.add(new JLabel("FOV, °:"));
+        fovSpinner = new JSpinner(new SpinnerNumberModel(195.0, 10.0, 359.0, 0.5));
+        row1.add(fovSpinner);
+        row1.add(new JLabel("Смешивание:"));
         blendSpinner = new JSpinner(new SpinnerNumberModel(0.2, 0.02, 1.0, 0.02));
-        params.add(blendSpinner);
+        row1.add(blendSpinner);
+        params.add(row1);
+
+        JPanel row2 = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        flipYCheck = new JCheckBox("Flip Y (отразить по вертикали)");
+        row2.add(flipYCheck);
+        row2.add(new JLabel("Качество JPEG:"));
+        qualitySpinner = new JSpinner(new SpinnerNumberModel(95, 1, 100, 1));
+        row2.add(qualitySpinner);
+        params.add(row2);
+
         add(params, BorderLayout.NORTH);
 
         // ---- Центр: предпросмотр ----
@@ -108,6 +127,41 @@ public class StitchDialog extends JDialog {
         previewTimer.setRepeats(false);
         fovSpinner.addChangeListener(e -> previewTimer.restart());
         blendSpinner.addChangeListener(e -> previewTimer.restart());
+        flipYCheck.addActionListener(e -> previewTimer.restart());
+
+        // Выбор модели подставляет FOV и Flip Y.
+        modelCombo.addActionListener(e -> {
+            if (updatingFromModel) return;
+            CameraModel m = (CameraModel) modelCombo.getSelectedItem();
+            if (m != null && m != CameraModel.CUSTOM) {
+                updatingFromModel = true;
+                try {
+                    fovSpinner.setValue(m.defaultFov);
+                    flipYCheck.setSelected(m.flipY);
+                } finally {
+                    updatingFromModel = false;
+                }
+                previewTimer.restart();
+            }
+        });
+
+        // Ручное изменение FOV — модель в CUSTOM.
+        fovSpinner.addChangeListener(e -> {
+            if (updatingFromModel) return;
+            CameraModel m = (CameraModel) modelCombo.getSelectedItem();
+            if (m != null && m != CameraModel.CUSTOM) {
+                double cur = ((Number) fovSpinner.getValue()).doubleValue();
+                if (Math.abs(cur - m.defaultFov) > 0.01) {
+                    updatingFromModel = true;
+                    try {
+                        modelCombo.setSelectedItem(CameraModel.CUSTOM);
+                    } finally {
+                        updatingFromModel = false;
+                    }
+                }
+            }
+        });
+
         saveBtn.addActionListener(e -> doSave());
         cancelBtn.addActionListener(e -> dispose());
         setDefaultCloseOperation(DISPOSE_ON_CLOSE);
@@ -135,12 +189,14 @@ public class StitchDialog extends JDialog {
         }
         final double fov = ((Number) fovSpinner.getValue()).doubleValue();
         final double blend = ((Number) blendSpinner.getValue()).doubleValue();
+        final boolean flipY = flipYCheck.isSelected();
 
         previewWorker = new SwingWorker<BufferedImage, Void>() {
             @Override
             protected BufferedImage doInBackground() throws Exception {
                 FisheyeConverter conv = new FisheyeConverter();
-                conv.setFovDegrees(fov);
+                conv.setFov(fov);
+                conv.setFlipY(flipY);
                 conv.setBlendWidth(blend);
                 return conv.preview(sourceFile, PREVIEW_WIDTH);
             }
@@ -168,6 +224,8 @@ public class StitchDialog extends JDialog {
 
         final double fov = ((Number) fovSpinner.getValue()).doubleValue();
         final double blend = ((Number) blendSpinner.getValue()).doubleValue();
+        final boolean flipY = flipYCheck.isSelected();
+        final int quality = ((Number) qualitySpinner.getValue()).intValue();
         final boolean replace = replaceRadio.isSelected();
 
         File target;
@@ -207,7 +265,9 @@ public class StitchDialog extends JDialog {
             @Override
             protected File doInBackground() throws Exception {
                 FisheyeConverter conv = new FisheyeConverter();
-                conv.setFovDegrees(fov);
+                conv.setFov(fov);
+                conv.setFlipY(flipY);
+                conv.setQuality(quality);
                 conv.setBlendWidth(blend);
 
                 if (replace) {

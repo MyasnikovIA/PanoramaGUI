@@ -63,7 +63,7 @@ public class HotSpotDialog extends JDialog {
         this.onChanged = onChanged;
 
         initUI();
-        setSize(800, 660);
+        setSize(1000, 780);
         setLocationRelativeTo(owner);
     }
 
@@ -168,8 +168,39 @@ public class HotSpotDialog extends JDialog {
         top.add(form, BorderLayout.CENTER);
         top.add(actionRow, BorderLayout.SOUTH);
 
+        // ---- Вкладка выбора панорамы из каталога ----
+        FileBrowserPanel browser = new FileBrowserPanel();
+        File startBrowserDir = initialBrowserDir();
+        if (startBrowserDir != null && startBrowserDir.isDirectory()) {
+            browser.navigateTo(startBrowserDir);
+        }
+        browser.setListener(new FileBrowserPanel.Listener() {
+            @Override public void onFileSelected(File file) {
+                // превью (плоское / панорамное) показывает сама панель
+            }
+            @Override public void onFileActivated(File file) {
+                lastDir = file.getParentFile();
+                urlField.setText(file.getAbsolutePath());
+                updateSavePathLabel();
+                // Сразу открываем предпросмотр для выбора направления перехода
+                openPreview();
+            }
+        });
+
+        JPanel browseWrap = new JPanel(new BorderLayout(4, 4));
+        JLabel browseHint = new JLabel(
+                "Двойной клик по файлу — выбрать панораму и задать направление перехода (предпросмотр).");
+        browseHint.setForeground(new Color(90, 90, 90));
+        browseHint.setBorder(new EmptyBorder(4, 4, 4, 4));
+        browseWrap.add(browseHint, BorderLayout.NORTH);
+        browseWrap.add(browser, BorderLayout.CENTER);
+
+        JTabbedPane tabs = new JTabbedPane();
+        tabs.addTab("Точки", listWrap);
+        tabs.addTab("Выбор панорамы", browseWrap);
+
         content.add(top, BorderLayout.NORTH);
-        content.add(listWrap, BorderLayout.CENTER);
+        content.add(tabs, BorderLayout.CENTER);
 
         // Слушатели
         browseBtn.addActionListener(e -> chooseLocalFile());
@@ -358,6 +389,14 @@ public class HotSpotDialog extends JDialog {
             return null;
         }
         return new File(currentPanoramaUrl).getParentFile();
+    }
+
+    /** Стартовый каталог для встроенного навигатора в HotSpotDialog. */
+    private File initialBrowserDir() {
+        File base = getBaseDirForRelative();
+        if (base != null && base.isDirectory()) return base;
+        if (lastDir != null && lastDir.isDirectory()) return lastDir;
+        return null;
     }
 
     // =====================================================================

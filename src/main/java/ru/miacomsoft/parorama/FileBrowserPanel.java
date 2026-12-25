@@ -11,6 +11,7 @@ import java.awt.event.MouseEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -58,6 +59,8 @@ public class FileBrowserPanel extends JPanel {
     // ---- Состояние ----
     private File currentDir;
     private Listener listener;
+    private final List<File> fileClipboard = new ArrayList<>();
+    private boolean clipboardMove = false;
 
     public FileBrowserPanel() {
         initUI();
@@ -83,20 +86,137 @@ public class FileBrowserPanel extends JPanel {
         refreshFileList();
     }
 
-    private void deleteFile(File file) {
-        if (file == null || !file.isFile()) return;
-        int ans = JOptionPane.showConfirmDialog(this,
-                "Удалить файл «" + file.getName() + "»?",
-                "Удаление файла", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
+    /** Файлы, выделенные в списке (каталоги игнорируются). */
+    private List<File> selectedFiles() {
+        List<File> out = new ArrayList<>();
+        if (fileList == null) return out;
+        for (FileItem it : fileList.getSelectedValuesList()) {
+            if (it != null && it.file != null && it.file.isFile()) out.add(it.file);
+        }
+        return out;
+    }
+
+    private void deleteSelected() {
+        List<File> files = selectedFiles();
+        if (files.isEmpty()) return;
+        String msg = files.size() == 1
+                ? "Удалить файл «" + files.get(0).getName() + "»?"
+                : "Удалить выбранные файлы (" + files.size() + ")?";
+        int ans = JOptionPane.showConfirmDialog(this, msg,
+                "Удаление", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE);
         if (ans != JOptionPane.YES_OPTION) return;
+
+        int done = 0;
+        List<String> errors = new ArrayList<>();
+        for (File f : files) {
+            try {
+                Files.delete(f.toPath());
+                done++;
+            } catch (IOException ex) {
+                errors.add(f.getName() + ": " + ex.getMessage());
+            }
+        }
+        if (previewPanel != null) previewPanel.clearImage();
+        refreshFileList();
+        if (!errors.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "Удалено: " + done + ", ошибок: " + errors.size() + "\n"
+                            + String.join("\n", errors),
+                    "Удаление", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    private void renameSelected() {
+        List<File> files = selectedFiles();
+        if (files.size() != 1) return;
+        File src = files.get(0);
+        String cur = src.getName();
+        String newName = (String) JOptionPane.showInputDialog(this,
+                "Новое имя файла:", "Переименование",
+                JOptionPane.PLAIN_MESSAGE, null, null, cur);
+        if (newName == null) return;
+        newName = newName.trim();
+        if (newName.isEmpty() || newName.equals(cur)) return;
+        if (newName.contains("/") || newName.contains("\\")) {
+            JOptionPane.showMessageDialog(this, "Имя не должно содержать / и \\",
+                    "Переименование", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        File dst = new File(src.getParentFile(), newName);
+        if (dst.exists() && !dst.equals(src)) {
+            int ans = JOptionPane.showConfirmDialog(this,
+                    "Файл «" + newName + "» уже существует. Заменить?",
+                    "Переименование", JOptionPane.YES_NO_OPTION);
+            if (ans != JOptionPane.YES_OPTION) return;
+        }
         try {
-            Files.delete(file.toPath());
+            Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
             if (previewPanel != null) previewPanel.clearImage();
             refreshFileList();
         } catch (IOException ex) {
             JOptionPane.showMessageDialog(this,
-                    "Не удалось удалить файл:\n" + ex.getMessage(),
+                    "Не удалось переименовать:\n" + ex.getMessage(),
                     "Ошибка", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    private void copySelected(boolean move) {
+        List<File> files = selectedFiles();
+        if (files.isEmpty()) return;
+        fileClipboard.clear();
+        fileClipboard.addAll(files);
+        clipboardMove = move;
+    }
+
+    private void pasteClipboard() {
+        if (fileClipboard.isEmpty()) return;
+        File targetDir = currentDir;
+        if (targetDir == null || !targetDir.isDirectory()) return;
+
+        int conflicts = 0;
+        for (File src : fileClipboard) {
+            File dst = new File(targetDir, src.getName());
+            if (dst.exists() && !dst.equals(src)) conflicts++;
+        }
+        boolean overwrite = false;
+        if (conflicts > 0) {
+            int ans = JOptionPane.showConfirmDialog(this,
+                    "В каталоге уже есть " + conflicts + " файл(ов) с такими именами.\nЗаменить?",
+                    "Вставка", JOptionPane.YES_NO_CANCEL_OPTION, JOptionPane.QUESTION_MESSAGE);
+            if (ans == JOptionPane.CANCEL_OPTION || ans == JOptionPane.CLOSED_OPTION) return;
+            overwrite = (ans == JOptionPane.YES_OPTION);
+        }
+
+        int done = 0, skipped = 0;
+        List<String> errors = new ArrayList<>();
+        for (File src : new ArrayList<>(fileClipboard)) {
+            if (!src.isFile()) continue;
+            File dst = new File(targetDir, src.getName());
+            if (dst.equals(src)) { skipped++; continue; }
+            if (dst.exists() && !overwrite) { skipped++; continue; }
+            try {
+                if (clipboardMove) {
+                    Files.move(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                } else {
+                    Files.copy(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                }
+                done++;
+            } catch (IOException ex) {
+                errors.add(src.getName() + ": " + ex.getMessage());
+            }
+        }
+        if (clipboardMove) {
+            fileClipboard.clear();
+            clipboardMove = false;
+        }
+        if (previewPanel != null) previewPanel.clearImage();
+        refreshFileList();
+
+        if (!errors.isEmpty()) {
+            JOptionPane.showMessageDialog(this,
+                    "Готово: " + done + ", пропущено: " + skipped
+                            + ", ошибок: " + errors.size() + "\n" + String.join("\n", errors),
+                    "Вставка", JOptionPane.WARNING_MESSAGE);
         }
     }
 
@@ -167,7 +287,7 @@ public class FileBrowserPanel extends JPanel {
         // Список
         listModel = new DefaultListModel<>();
         fileList = new JList<>(listModel);
-        fileList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        fileList.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION);
         fileList.setCellRenderer(new FileListRenderer());
 
         fileList.addListSelectionListener(e -> {
@@ -189,8 +309,9 @@ public class FileBrowserPanel extends JPanel {
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 2) {
-                    FileItem item = fileList.getSelectedValue();
-                    if (item == null) return;
+                    int idx = fileList.locationToIndex(e.getPoint());
+                    if (idx < 0 || idx >= listModel.size()) return;
+                    FileItem item = listModel.get(idx);
                     if (item.file.isDirectory()) {
                         navigateTo(item.file);
                     } else if (item.file.isFile() && listener != null) {
@@ -200,7 +321,7 @@ public class FileBrowserPanel extends JPanel {
             }
         });
 
-        // Контекстное меню: удаление файла и склейка панорамы
+        // Контекстное меню: переименование, удаление, копирование/перемещение/вставка, склейка
         fileList.addMouseListener(new MouseAdapter() {
             @Override public void mousePressed(MouseEvent e) { maybeShowPopup(e); }
             @Override public void mouseReleased(MouseEvent e) { maybeShowPopup(e); }
@@ -208,22 +329,48 @@ public class FileBrowserPanel extends JPanel {
             private void maybeShowPopup(MouseEvent e) {
                 if (!e.isPopupTrigger()) return;
                 int idx = fileList.locationToIndex(e.getPoint());
-                if (idx >= 0) fileList.setSelectedIndex(idx);
-                FileItem item = fileList.getSelectedValue();
+                if (idx >= 0 && !fileList.isSelectedIndex(idx)) {
+                    fileList.setSelectedIndex(idx);
+                }
+                List<File> files = selectedFiles();
 
                 JPopupMenu menu = new JPopupMenu();
 
-                JMenuItem deleteItem = new JMenuItem("Удалить файл");
-                deleteItem.setEnabled(item != null && item.file.isFile());
-                deleteItem.addActionListener(ev -> {
-                    if (item != null) deleteFile(item.file);
-                });
+                JMenuItem renameItem = new JMenuItem("Переименовать…");
+                renameItem.setEnabled(files.size() == 1);
+                renameItem.addActionListener(ev -> renameSelected());
+                menu.add(renameItem);
+
+                JMenuItem deleteItem = new JMenuItem(files.size() > 1
+                        ? "Удалить файлы (" + files.size() + ")" : "Удалить файл");
+                deleteItem.setEnabled(!files.isEmpty());
+                deleteItem.addActionListener(ev -> deleteSelected());
                 menu.add(deleteItem);
 
+                menu.addSeparator();
+
+                JMenuItem copyItem = new JMenuItem("Копировать");
+                copyItem.setEnabled(!files.isEmpty());
+                copyItem.addActionListener(ev -> copySelected(false));
+                menu.add(copyItem);
+
+                JMenuItem moveItem = new JMenuItem("Переместить");
+                moveItem.setEnabled(!files.isEmpty());
+                moveItem.addActionListener(ev -> copySelected(true));
+                menu.add(moveItem);
+
+                JMenuItem pasteItem = new JMenuItem(clipboardMove
+                        ? "Вставить (переместить)" : "Вставить");
+                pasteItem.setEnabled(!fileClipboard.isEmpty());
+                pasteItem.addActionListener(ev -> pasteClipboard());
+                menu.add(pasteItem);
+
+                menu.addSeparator();
+
                 JMenuItem stitchItem = new JMenuItem("Склеить панораму (2 объектива)…");
-                stitchItem.setEnabled(item != null && item.file.isFile() && isImageFile(item.file));
+                stitchItem.setEnabled(files.size() == 1 && isImageFile(files.get(0)));
                 stitchItem.addActionListener(ev -> {
-                    if (item != null) openStitchDialog(item.file);
+                    if (files.size() == 1) openStitchDialog(files.get(0));
                 });
                 menu.add(stitchItem);
 
